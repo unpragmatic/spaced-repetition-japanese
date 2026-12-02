@@ -1,7 +1,9 @@
 import {words,wordsById,lists,addons,grades,nextPrompt,recordAttempt,radicalNote} from './core.js';
 const panel=document.getElementById('panel'),status=document.getElementById('status');
 const cardKey='kotoba.fieldbook.v1',settingsKey='kotoba.words.settings.v1';
-let cards={},settings={list:'everyday',prefs:{}},tab='library',detail=null,focusWord=null,search='';
+let cards={},settings={list:'everyday',prefs:{}},tab='study',detail=null,focusWord=null,search='';
+const linkedWord=new URLSearchParams(location.hash.slice(1)).get('word');
+if(wordsById.has(linkedWord))focusWord=linkedWord;
 function el(tag,text='',cls=''){const e=document.createElement(tag);e.textContent=text;e.className=cls;return e}
 function button(text,fn,cls){const b=el('button',text,cls);b.onclick=fn;return b}
 function link(text,href){const a=el('a',text);a.href=href;a.target='_blank';a.rel='noopener';return a}
@@ -15,13 +17,19 @@ function settingsFor(w){
     label.append(box,`Reading → Recall ${k==='etymology'?'etymology':'radicals'}`);field.append(label);
   }return field;
 }
+function wordNotes(w){
+  const notes=el('div','','notes');
+  for(const [title,body] of [['Word origin & formation',w.etymology],['Dictionary radicals',radicalNote(w.form)]]){
+    const section=el('section');section.append(el('h3',title),el('p',body));notes.append(section);
+  }
+  notes.append(el('small','Radicals index the kanji; they do not explain the word’s meaning. '),link('Dictionary entry ↗',w.reference));
+  return notes;
+}
 function wordDetail(w){
   panel.append(button('← Word list',()=>go('library')),el('p',w.topic,'badge'),el('h2',w.form,'glyph'),
     el('p',`${w.reading} · ${w.meaning}`),settingsFor(w),
     button('Study this word',()=>{tab='study';detail=null;focusWord=w.id;render()},'primary'));
-  const notes=el('details');notes.append(el('summary','Word origin & radical breakdown'),el('p',w.etymology),
-    link('Japanese dictionary entry',w.reference),el('p',radicalNote(w.form)),el('small','Indexing radicals, not every visible component. Source: Unicode Unihan 17.'));
-  panel.append(notes);
+  panel.append(wordNotes(w));
   const related=words.filter(other=>other!==w && [...w.form].some(c=>/\p{Script=Han}/u.test(c)&&other.form.includes(c)));
   if(related.length){const bar=el('div','','bar');panel.append(el('h3','Shares a kanji with'),bar);
     for(const n of related)bar.append(button(n.form,()=>{detail=n.id;render()}));}
@@ -52,21 +60,34 @@ function study(){
   panel.append(el('small',isChar?'CHARACTER PRACTICE':lists[settings.list].name.toUpperCase()));
   if(!s){panel.append(el('h2','Caught up'),el('p','No more prompts due in this selection.'),
     button(focusWord?'Continue with this list':'Browse word lists',()=>go(focusWord?'study':'library')));return}
-  const {word:w,kind}=s;
-  panel.append(el('p',`${s.review?'Review':'New'} · ${kind}`,'badge'),el('h2',w.form,'glyph'),
-    el('h3',kind==='meaning'?(w.character&&['み','ず'].includes(w.form)?'What sound does this kana make?':'What does this mean?'):
-      kind==='etymology'?'What is the word’s origin or formation?':'What is the indexing radical of each kanji?'));
-  const reveal=button('Reveal answer',()=>{
-    reveal.remove();const answer=el('div','','answer');answer.append(el('p',s.answer));
-    if(w.reading)answer.append(el('small',w.reading));
-    panel.append(answer,el('p','How well did you recall it?'));
-    const bar=el('div','','bar');panel.append(bar);
+  const {word:w,kind}=s, card=el('article','','card');
+  const serial=isChar?'字':String(words.indexOf(w)+1).padStart(3,'0');
+  const sound=isChar&&['み','ず'].includes(w.form);
+  const skillName=sound?'sound':kind;
+  const prompt={meaning:'What does this mean?',sound:'What sound does this kana make?',etymology:'How did this word form?',radicals:'Which radical indexes each kanji?'}[skillName];
+  const stamp=el('div','','stamp');
+  const glyph=el('h2',w.form,'glyph');glyph.lang='ja';
+  card.append(stamp,glyph);panel.append(card);
+  function face(back){
+    card.dataset.face=back?'back':'front';stamp.replaceChildren(el('span',`No. ${serial}  /  ${back?'VERSO':'RECTO'}`),el('span',`${s.review?'Review':'New'} · ${skillName}`));
+  }
+  face(false);
+  const question=el('h3',prompt,'question');card.append(question);
+  const reveal=button('Turn card over ↻',()=>{
+    face(true);reveal.remove();question.remove();
+    const answer=el('div','','translation');
+    if(w.reading){const kana=el('span',w.reading);kana.lang='ja';answer.append(kana)}
+    answer.append(el('strong',w.meaning));card.append(answer);
+    if(!isChar)card.append(wordNotes(w));
+    const rate=el('h3',`Rate your recall: ${skillName}`);rate.tabIndex=-1;
+    panel.append(rate);const bar=el('div','','bar grades');panel.append(bar);
     for(const g of grades)bar.append(button(g,()=>{
       cards=recordAttempt(cards,s.id,g);status.textContent=`${w.form} · ${kind} · Next review ${new Date(cards[s.id].due).toLocaleDateString()}`;
       save(cardKey,cards);render();
     }));
     if(!isChar)panel.append(settingsFor(w));
-  },'primary');panel.append(reveal);
+    card.tabIndex=-1;card.focus({preventScroll:true});
+  },'primary');card.append(reveal);
 }
 function render(){panel.replaceChildren();for(const t of ['library','study','characters'])document.getElementById(t).setAttribute('aria-pressed',String(t===tab));if(tab==='library')library();else study()}
 for(const t of ['library','study','characters'])document.getElementById(t).onclick=()=>go(t);
